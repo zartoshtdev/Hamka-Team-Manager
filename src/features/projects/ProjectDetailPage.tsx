@@ -12,7 +12,11 @@ import Avatar from '@mui/material/Avatar';
 import LinearProgress from '@mui/material/LinearProgress';
 import EditOutlined from '@mui/icons-material/EditOutlined';
 import { useWorkspace } from '../../shared/lib/store';
-import { projectProgress, trackedMinutes } from '../../shared/lib/selectors';
+import {
+  projectProgress,
+  weightedProjectProgress,
+  trackedMinutes,
+} from '../../shared/lib/selectors';
 import { PROJECT_STATUSES } from '../../shared/lib/constants';
 import { formatDate, faNumber, duration } from '../../shared/lib/dates';
 import PageHeader from '../../shared/ui/PageHeader';
@@ -40,6 +44,8 @@ export default function ProjectDetailPage() {
       />
     );
   const tasks = data.tasks.filter((t) => t.projectId === id && !t.deletedAt && !t.archived);
+  const weightedProgress = weightedProjectProgress(tasks);
+  const estimatedCount = tasks.filter((t) => t.estimate > 0).length;
   return (
     <>
       <Button component={Link} to="/projects" sx={{ mb: 1 }}>
@@ -78,6 +84,29 @@ export default function ProjectDetailPage() {
               value={projectProgress(tasks)}
               sx={{ height: 7, borderRadius: 4 }}
             />
+            <Stack
+              direction="row"
+              justifyContent="space-between"
+              mt={2}
+              mb={1}
+            >
+              <Typography variant="body2">
+                پیشرفت وزنی بر اساس برآورد زمان
+              </Typography>
+              <Typography fontWeight={700}>
+                {weightedProgress === null
+                  ? 'برآوردی ثبت نشده'
+                  : `${faNumber(weightedProgress)}٪`}
+              </Typography>
+            </Stack>
+            <LinearProgress
+              variant="determinate"
+              value={weightedProgress ?? 0}
+              sx={{ height: 7, borderRadius: 4 }}
+            />
+            <Typography variant="caption" color="text.secondary">
+              این شاخص بر اساس {faNumber(estimatedCount)} تسک دارای برآورد محاسبه شده است.
+            </Typography>
           </Box>
           <Box sx={{ minWidth: 200, mr: { sm: 5 } }}>
             <Typography variant="body2">

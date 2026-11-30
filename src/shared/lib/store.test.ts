@@ -82,3 +82,33 @@ describe('workspace transactions', () => {
     expect(useWorkspace.getState().data.tasks.every((t) => t.status === 'done')).toBe(true);
   });
 });
+
+describe('phase 2 timer accuracy', () => {
+  it('does not fabricate one minute for a very short timer', () => {
+    vi.useFakeTimers();
+
+    try {
+      vi.setSystemTime(new Date('2026-10-28T09:00:00Z'));
+
+      useWorkspace.setState({
+        data: workspace(),
+        error: '',
+        locked: false,
+      });
+
+      useWorkspace.getState().startTimer('t1');
+
+      vi.advanceTimersByTime(10000);
+
+      useWorkspace.getState().stopTimer();
+
+      expect(useWorkspace.getState().data.timer).toBeNull();
+
+      expect(
+        useWorkspace.getState().data.tasks[0].timeEntries,
+      ).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

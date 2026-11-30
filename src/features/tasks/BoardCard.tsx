@@ -18,7 +18,7 @@ import { formatDate, faNumber, isOverdue } from '../../shared/lib/dates';
 export default function BoardCard({ task, member }: { task: Task; member?: Member }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: task.id,
-    data: { status: task.status },
+    data: { status: task.status, taskId: task.id },
   });
   const [, setParams] = useSearchParams();
   return (
@@ -27,7 +27,7 @@ export default function BoardCard({ task, member }: { task: Task; member?: Membe
       style={{
         transform: CSS.Transform.toString(transform),
         transition,
-        opacity: isDragging ? 0.4 : 1,
+        opacity: isDragging ? 0.28 : 1,
       }}
       sx={{ boxShadow: '0 2px 5px #132b2405', touchAction: 'auto' }}
     >

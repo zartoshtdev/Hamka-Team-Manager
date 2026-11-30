@@ -10,6 +10,24 @@ export const projectProgress = (tasks: Task[]) =>
   tasks.length
     ? Math.round((tasks.filter((t) => t.status === 'done').length / tasks.length) * 100)
     : 0;
+export const weightedProjectProgress = (tasks: Task[]): number | null => {
+  const estimated = tasks.filter((t) => t.estimate > 0);
+
+  const total = estimated.reduce(
+    (sum, task) => sum + task.estimate,
+    0,
+  );
+
+  if (!total)
+    return null;
+
+  const completed = estimated
+    .filter((task) => task.status === 'done')
+    .reduce((sum, task) => sum + task.estimate, 0);
+
+  return Math.round((completed / total) * 100);
+};
+
 export const trackedMinutes = (tasks: Task[]) =>
   tasks.reduce((sum, t) => sum + t.timeEntries.reduce((s, e) => s + e.minutes, 0), 0);
 export const normalizeSearch = (text: string) =>

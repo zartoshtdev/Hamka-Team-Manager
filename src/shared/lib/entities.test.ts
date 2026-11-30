@@ -2,7 +2,13 @@ import { describe, it, expect } from 'vitest';
 import { upsertEntity, removeEntity, restoreEntity } from './entity-actions';
 import { member, project, task, workspace } from '../../test/fixtures';
 import { emptyWorkspace } from './storage';
-import { liveTasks, projectProgress, trackedMinutes, normalizeSearch } from './selectors';
+import {
+  liveTasks,
+  projectProgress,
+  weightedProjectProgress,
+  trackedMinutes,
+  normalizeSearch,
+} from './selectors';
 describe('entity rules', () => {
   it('adds real records without mutating the prior state', () => {
     const data = emptyWorkspace();
@@ -81,23 +87,49 @@ describe('entity rules', () => {
     expect(data.tasks).toHaveLength(1);
     expect(liveTasks(restoreEntity(data, 'project', 'p1'))).toHaveLength(1);
   });
-  it('permanently deletes project tasks and stops a related timer', () => {
+  it('requires stopping the timer before permanent project deletion', () => {
     const original = workspace();
-    original.timer = { taskId: 't1', startedAt: original.tasks[0].createdAt };
-    const data = removeEntity(original, 'project', 'p1', true);
+    original.timer = {
+      taskId: 't1',
+      startedAt: original.tasks[0].createdAt,
+    };
+
+    expect(() =>
+      removeEntity(original, 'project', 'p1', true),
+    ).toThrow('زمان‌سنج');
+
+    const data = removeEntity(
+      { ...original, timer: null },
+      'project',
+      'p1',
+      true,
+    );
+
     expect(data.tasks).toHaveLength(0);
-    expect(data.timer).toBeNull();
   });
-  it('unassigns deleted members from tasks and supervision', () => {
+  it('preserves historical assignments after soft-deleting a member', () => {
     const data = removeEntity(workspace(), 'member', 'm1');
-    expect(data.projects[0].leadId).toBe('');
-    expect(data.projects[0].memberIds).toEqual([]);
-    expect(data.tasks[0].assigneeId).toBe('');
+
+    expect(data.members[0].deletedAt).not.toBeNull();
+    expect(data.projects[0].leadId).toBe('m1');
+    expect(data.projects[0].memberIds).toEqual(['m1']);
+    expect(data.tasks[0].assigneeId).toBe('m1');
+
+    const restored = restoreEntity(data, 'member', 'm1');
+    expect(restored.members[0].deletedAt).toBeNull();
   });
-  it('cleans dependency links when a task is deleted', () => {
+  it('preserves dependency links during soft deletion and restoration', () => {
     const data = workspace();
     data.tasks.push({ ...task('t2'), dependencies: ['t1'] });
-    expect(removeEntity(data, 'task', 't1').tasks[1].dependencies).toEqual([]);
+
+    const removed = removeEntity(data, 'task', 't1');
+
+    expect(removed.tasks[1].dependencies).toEqual(['t1']);
+
+    const restored = restoreEntity(removed, 'task', 't1');
+
+    expect(restored.tasks[0].deletedAt).toBeNull();
+    expect(restored.tasks[1].dependencies).toEqual(['t1']);
   });
   it('requires a deleted task parent to be restored first', () => {
     let data = removeEntity(workspace(), 'task', 't1');
@@ -152,5 +184,102 @@ describe('entity rules', () => {
     data = removeEntity(data, 'member', 'm1');
     data.members.push({ ...member('m2'), email: 'person@test.dev' });
     expect(() => restoreEntity(data, 'member', 'm1')).toThrow('تکراری');
+  });
+});
+
+describe('phase 2 business rules', () => {
+  it('calculates weighted progress using estimates', () => {
+    const a = {
+      ...task('a'),
+      status: 'done' as const,
+      estimate: 10,
+    };
+
+    const b = {
+      ...task('b'),
+      estimate: 90,
+    };
+
+    expect(weightedProjectProgress([a, b])).toBe(10);
+  });
+
+  it('returns null when no estimates exist', () => {
+    expect(weightedProjectProgress([task()])).toBeNull();
+  });
+
+  it('preserves assignment when editing a task after member soft deletion', () => {
+    const removed = removeEntity(workspace(), 'member', 'm1');
+
+    const updated = upsertEntity(removed, 'task', {
+      ...removed.tasks[0],
+      title: 'تسک ویرایش‌شده',
+    });
+
+    expect(updated.tasks[0].assigneeId).toBe('m1');
+  });
+
+  it('cleans references only after permanent member deletion', () => {
+    const removed = removeEntity(workspace(), 'member', 'm1');
+    const deleted = removeEntity(removed, 'member', 'm1', true);
+
+    expect(deleted.tasks[0].assigneeId).toBe('');
+    expect(deleted.projects[0].memberIds).toEqual([]);
+  });
+
+  it('requires deleted prerequisites to be restored first', () => {
+    const data = workspace();
+
+    data.tasks.push({
+      ...task('t2'),
+      dependencies: ['t1'],
+    });
+
+    const removed = removeEntity(
+      removeEntity(data, 'task', 't1'),
+      'task',
+      't2',
+    );
+
+    expect(() =>
+      restoreEntity(removed, 'task', 't2'),
+    ).toThrow('پیش‌نیاز');
+  });
+
+  it('cleans dependencies after permanent task deletion', () => {
+    const data = workspace();
+
+    data.tasks.push({
+      ...task('t2'),
+      dependencies: ['t1'],
+    });
+
+    const result = removeEntity(data, 'task', 't1', true);
+
+    expect(result.tasks[0].dependencies).toEqual([]);
+  });
+
+  it('blocks deletion while a related timer is active', () => {
+    const data = workspace();
+
+    data.timer = {
+      taskId: 't1',
+      startedAt: data.tasks[0].createdAt,
+    };
+
+    expect(() =>
+      removeEntity(data, 'task', 't1'),
+    ).toThrow('زمان‌سنج');
+  });
+
+  it('preserves project history after soft-deleting a member', () => {
+    const removed = removeEntity(workspace(), 'member', 'm1');
+
+    const updated = upsertEntity(removed, 'project', {
+      ...removed.projects[0],
+      description: 'توضیحات جدید',
+    });
+
+    expect(updated.projects[0].leadId).toBe('m1');
+    expect(updated.projects[0].memberIds).toEqual(['m1']);
   });
 });

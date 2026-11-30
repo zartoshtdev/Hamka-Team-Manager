@@ -71,15 +71,38 @@ export const useWorkspace = create<Store>((set, get) => {
     startTimer: (taskId) => {
       const data = get().data;
       if (data.timer) throw new Error('ابتدا زمان‌سنج فعلی را متوقف کنید.');
-      if (!data.tasks.some((t) => t.id === taskId && !t.deletedAt && !t.archived))
-        throw new Error('تسک موجود نیست.');
+      const task = data.tasks.find(
+        (t) => t.id === taskId && !t.deletedAt && !t.archived,
+      );
+      if (!task) throw new Error('تسک موجود نیست.');
+      const project = data.projects.find(
+        (p) => p.id === task.projectId && !p.deletedAt && !p.archived,
+      );
+      if (!project || project.status !== 'active')
+        throw new Error('زمان‌سنج فقط برای پروژه فعال قابل شروع است.');
+      if (task.status === 'done')
+        throw new Error('برای ثبت زمان جدید، ابتدا تسک تکمیل‌شده را بازگشایی کنید.');
       commit({ ...data, timer: { taskId, startedAt: nowISO() } }, 'شروع زمان‌سنج', 'task');
     },
     stopTimer: () => {
       const data = get().data;
       const timer = data.timer;
       if (!timer) return;
-      const minutes = Math.max(1, Math.round((Date.now() - Date.parse(timer.startedAt)) / 60000));
+      const elapsedMs = Date.now() - Date.parse(timer.startedAt);
+
+      if (!Number.isFinite(elapsedMs) || elapsedMs < 0)
+        throw new Error('زمان شروع زمان‌سنج نامعتبر است.');
+
+      if (elapsedMs < 30000) {
+        commit(
+          { ...data, timer: null },
+          'توقف زمان‌سنج بدون ثبت زمان کمتر از ۳۰ ثانیه',
+          'task',
+        );
+        return;
+      }
+
+      const minutes = Math.round(elapsedMs / 60000);
       commit(
         {
           ...data,
@@ -102,12 +125,56 @@ export const useWorkspace = create<Store>((set, get) => {
     },
     batchStatus: (ids, status) => {
       const current = get().data;
-      let data = {
-        ...current,
-        tasks: current.tasks.map((t) => (ids.includes(t.id) ? { ...t, status } : t)),
-      };
-      for (const task of data.tasks.filter((t) => ids.includes(t.id)))
-        data = upsertEntity(data, 'task', { ...task, status, updatedAt: nowISO() });
+      const selected = new Set(ids);
+      const candidates = current.tasks.filter((t) => selected.has(t.id));
+
+      if (candidates.length !== selected.size)
+        throw new Error('برخی تسک‌های انتخاب‌شده وجود ندارند.');
+
+      let data = current;
+      const pending = new Set(ids);
+
+      while (pending.size > 0) {
+        let changed = false;
+
+        for (const taskId of [...pending]) {
+          const task = data.tasks.find((t) => t.id === taskId);
+          if (!task) throw new Error('تسک یافت نشد.');
+
+          if (
+            status === 'done' &&
+            task.dependencies.some((depId) =>
+              pending.has(depId) &&
+              data.tasks.find((t) => t.id === depId)?.status !== 'done',
+            )
+          )
+            continue;
+
+          if (
+            status !== 'done' &&
+            data.tasks.some(
+              (t) =>
+                pending.has(t.id) &&
+                t.dependencies.includes(taskId) &&
+                t.status === 'done',
+            )
+          )
+            continue;
+
+          data = upsertEntity(data, 'task', {
+            ...task,
+            status,
+            updatedAt: nowISO(),
+          });
+
+          pending.delete(taskId);
+          changed = true;
+        }
+
+        if (!changed)
+          throw new Error('تغییر گروهی با قوانین وابستگی تسک‌ها سازگار نیست.');
+      }
+
       commit(data, 'تغییر گروهی وضعیت تسک‌ها', 'task');
     },
     batchRemove: (ids) => {
